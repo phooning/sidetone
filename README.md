@@ -2,6 +2,8 @@
 
 Sidetone is a native macOS microphone monitor. Select your output device to monitor the interface’s microphone signal through the Mac’s wired headphone jack or other output devices. Sidetone keeps macOS’s default audio devices, microphone preamp gain, and phantom power settings intact.
 
+<img width="649" height="662" alt="Screenshot 2026-12-12 at 14 48 26" src="https://github.com/user-attachments/assets/69d725f0-87c9-4510-ada8-d387d65ef3a6" />
+
 ## Build and test
 
 This project retains its original bundle identity, automatic signing team, and macOS 27.2 deployment target. Open `sidetone.xcodeproj` with Xcode 27.2 or run the following from the repository root.
