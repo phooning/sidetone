@@ -1,0 +1,91 @@
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Xcode — user-specific state
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+
+# Xcode — generated build artifacts
+DerivedData/
+build/
+Build/
+.build/
+*.hmap
+*.dia
+*.o
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+*.xcresult
+
+# Swift Package Manager
+.swiftpm/xcode/package.xcworkspace/xcuserdata/
+Packages/
+.checkouts/
+
+# Compiled application and distribution artifacts
+*.app
+*.ipa
+*.dmg
+*.pkg
+*.a
+dist/
+artifacts/
+releases/
+
+# Code signing and provisioning
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.pem
+*.key
+*.cer
+*.keychain
+*.keychain-db
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.local.xcconfig
+Secrets.xcconfig
+
+# Runtime diagnostics and profiling
+*.log
+*.trace
+*.crash
+*.ips
+*.profraw
+*.profdata
+diagnostics/
+profiling/
+benchmarks/output/
+
+# Generated audio test recordings
+recordings/
+tests/output/
+Tests/Output/
+
+# Editor-specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.history/
+
+# Temporary files
+tmp/
+temp/
+.cache/
+
