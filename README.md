@@ -1,6 +1,10 @@
 # Sidetone
 
-Sidetone is a native macOS microphone monitor. Select your output device to monitor the interface’s microphone signal through the Mac’s wired headphone jack or other output devices. Sidetone keeps macOS’s default audio devices, microphone preamp gain, and phantom power settings intact.
+Sidetone is a high-performance native macOS microphone monitor. My goal is to make this the most lightweight (<1 MB) alternative to playing back your own voice from hardware inputs and outputs to your MacOS system. Perfect for relying on a fast monitoring solution without having to open a DAW, Discord, or other software or hardware alternatives.
+
+---
+
+Select your output device to monitor the interface’s microphone signal through the Mac’s wired headphone jack or other output devices. Sidetone keeps macOS’s default audio devices, microphone preamp gain, and phantom power settings intact.
 
 <img width="649" height="662" alt="Screenshot 2026-12-12 at 14 48 26" src="https://github.com/user-attachments/assets/69d725f0-87c9-4510-ada8-d387d65ef3a6" />
 
