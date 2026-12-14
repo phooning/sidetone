@@ -1,6 +1,17 @@
 # Sidetone
 
-Sidetone is a native macOS microphone monitor. Select the EVO4 input and the Mac’s **External Headphones** output to monitor the interface’s microphone signal through the Mac’s wired headphone jack. Sidetone keeps macOS’s default audio devices, microphone preamp gain, and phantom power settings intact.
+Sidetone is a high-performance native macOS microphone monitor. My goal is to make this the most lightweight (<1 MB) alternative to playing back your own voice from hardware inputs and outputs to your MacOS system. Perfect for relying on a fast monitoring solution without having to open a DAW, Discord, or other software or hardware alternatives.
+
+- Agent: OpenAI 6.2 Sol High
+- Architectural review passes: 5
+- Implementation passes: 5
+- Built with manual testing and application oversight constraints.
+
+---
+
+Select your output device to monitor the interface’s microphone signal through the Mac’s wired headphone jack or other output devices. Sidetone keeps macOS’s default audio devices, microphone preamp gain, and phantom power settings intact.
+
+<img width="649" height="662" alt="Screenshot 2026-12-12 at 14 48 26" src="https://github.com/user-attachments/assets/69d725f0-87c9-4510-ada8-d387d65ef3a6" />
 
 ## Build and test
 
@@ -17,18 +28,18 @@ For a local ad hoc build without a development certificate, append `CODE_SIGN_ID
 
 ## Monitoring
 
-1. Plug the headphones directly into the Mac. Select **EVO4**, choose the mono channel wired to the microphone, and select **External Headphones**.
+1. Plug the headphones directly into the Mac. Select your input channel, whether it's a phantom powered or the native MacBook microphone, choose the mono channel wired to the microphone, and select your output channel.
 2. Start monitoring and grant macOS microphone access when prompted. Every session starts muted. Use the input meter to confirm the channel carrying the mic signal, then unmute. The gain defaults to −24 dB on first use.
 3. Close the window to keep monitoring from the menu bar. The menu can reopen the window, mute, stop, and export diagnostics.
 4. Use **Auto** for a 128-frame request on a private aggregate where supported. Choose a larger buffer if overloads or gaps persist. An explicit change to a physical device’s buffer size may also affect other apps using that device. Recheck the actual size in Diagnostics.
 
 Sidetone requires an explicitly selected output and leaves the built-in speaker endpoint out of the selector. A headphone removal or a change to the active output route disarms the callback and requires an explicit restart. External devices can feed speakers if selected. Input/format changes may rebuild the same route once per session if the selected output and source remain stable. Sleep and audio-service resets end the session and require a fresh start. If a USB reconnect takes longer than the retry, reselect the device if needed and start again. A driver may publish a different UID after a port change and require reselection.
 
-If the meter stays quiet, stop monitoring, try another EVO input channel, and verify the physical input and phantom power on the interface. Check **System Settings → Privacy & Security → Microphone** if permission is denied. If you hear distortion, export a report before stopping and note its onset time. Input clips, invalid samples, timestamp gaps, and overloads can help correlate the symptom with the capture or transport stage. Clean counters alone cannot establish which hardware or driver component caused audible distortion.
+If the meter stays quiet, stop monitoring, try another input channel, and verify the physical input and phantom power on the interface. Check **System Settings → Privacy & Security → Microphone** if permission is denied. If you hear distortion, export a report before stopping and note its onset time. Input clips, invalid samples, timestamp gaps, and overloads can help correlate the symptom with the capture or transport stage. Clean counters alone cannot establish which hardware or driver component caused audible distortion.
 
 ### Monitor gain and clipping
 
-Set the EVO4 preamp for the capture level you want in Discord and other recording apps. Use Sidetone’s **Monitor gain** to adjust your own monitoring volume from −60 dB to +24 dB. At 0 dB, samples pass at unity gain. The setting is saved, defaults to −24 dB on first launch, and takes effect when you unmute. Sidetone applies this gain only to its playback samples and leaves the EVO4 preamp, phantom power, macOS input level, and system output volume alone.
+Set the preamp for the capture level you want in Discord and other recording apps. Use Sidetone’s **Monitor gain** to adjust your own monitoring volume from −60 dB to +24 dB. At 0 dB, samples pass at unity gain. The setting is saved, defaults to −24 dB on first launch, and takes effect when you unmute. Sidetone applies this gain only to its playback samples and leaves the  preamp, phantom power, macOS input level, and system output volume alone.
 
 **Mic input** shows the selected channel before gain. Its clip count tracks samples at or beyond digital full scale. **Monitor output** shows Sidetone’s own signal after the gain ramp and final saturation. Its clip count tracks frames whose amplified samples would exceed full scale, counted once before duplication to stereo. The **Clipping** indicator highlights recent output clips. Lower **Monitor gain** if that indicator appears with a clean mic input. Samples within range retain linear gain, and only samples outside it saturate at ±1.
 
@@ -52,13 +63,13 @@ The report includes microphone authorization and a startup timeline with wall-cl
 
 The latency figure is an estimate from the difference between HAL input and output host timestamps within a callback. An acoustic or electrical loopback is needed to measure end-to-end latency. The app can verify the configured drift correction and expose HAL-reported rates. HAL provides no correction amount or application-visible resampler occupancy through this path.
 
-## Verification on this Mac
+## Verification on this Mac - Using EVO4
 
 | Item | Result |
 | --- | --- |
 | Release build | Xcode 27.2 on macOS 27.2.1, arm64. Automatic signing and a local ad hoc build both succeeded. |
 | Automated tests | 22 deterministic tests cover startup progress, callback milestones, positive gain and ramps, both clipping counters, saturated output, persistence, channel mapping, format rejection, buffer bounds, invalid samples, timestamp gaps, mute, disarm, and bounded recovery. Clock mismatch compensation is handled by HAL. |
-| EVO4 input | HAL exposed four channels in one buffer, 44.1/48/88.2/96 kHz nominal rates, a 15–4096 frame range, and a 14-frame capture safety offset plus 14 frames of device latency. |
+| EVO4/Phantom input | HAL exposed four channels in one buffer, 44.1/48/88.2/96 kHz nominal rates, a 15–4096 frame range, and a 14-frame capture safety offset plus 14 frames of device latency. |
 | External Headphones | HAL exposed two channels in one buffer, the same nominal rate choices and frame range, a 48-frame output safety offset, 58 frames of device latency and 24 frames of stream latency. The headphone endpoint used a different device UID than the MacBook Pro speakers. |
 | Private aggregate | Verified 48 kHz, a negotiated 128-frame buffer, the headphones as the main device, and EVO4 input drift correction enabled. The input buffer had four channels and the output buffers exposed two headphone channels followed by four EVO4 channels. |
 | Idle app | Two process snapshots showed 0.0% CPU with RSS between 19.7 and 32.7 MiB. The higher snapshot exceeded the provisional 30 MiB target. The samples show point-in-time RSS. |
@@ -90,7 +101,7 @@ The user reported about an hour of clear monitoring on the EVO4-to-External Head
 
 ### Supervised 60-minute soak
 
-1. Run the signed Release app. Choose **EVO4**, **Channel 1** if the Stellar X2 is wired to that preamp, **External Headphones**, and **Auto**. Start muted and confirm that input level responds to your voice and Diagnostics reports 48 kHz, 128 frames, and advancing input/output counters.
+1. Run the signed Release app. Choose **EVO4**, **Channel 1** if the XLR microphone is wired to that preamp, **External Headphones**, and **Auto**. Start muted and confirm that input level responds to your voice and Diagnostics reports 48 kHz, 128 frames, and advancing input/output counters.
 2. Put on the wired headphones. Unmute at low gain and listen periodically. Keep this route and buffer size fixed for the first run.
 3. Export a baseline report after startup, then at 15, 30, and 60 minutes. If you hear clicks, fuzz, or an apparent gain change, note the wall-clock time and export a report before stopping. Compare the startup timeline, restart count, frame totals, overloads, and timestamp gaps with the symptom time.
 4. At 60 minutes, export the final report and stop monitoring. Record any audible discontinuities, route changes, and how long the app ran before the first symptom.
