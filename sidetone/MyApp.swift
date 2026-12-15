@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 @main
@@ -11,6 +12,12 @@ struct SidetoneApp: App {
         }
         .defaultSize(width: 470, height: 430)
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandMenu("Monitor") {
+                MonitorCommands(model: delegate.model)
+            }
+        }
 
         MenuBarExtra {
             MonitorMenu(model: delegate.model)
@@ -23,7 +30,6 @@ struct SidetoneApp: App {
 final class SidetoneDelegate: NSObject, NSApplicationDelegate {
     let model = MonitorModel()
     private var terminationPending = false
-    private var terminationApproved = false
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -41,34 +47,65 @@ final class SidetoneDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    // Returning .terminateCancel here would also cancel a logout, restart or shutdown
+    // that asked Sidetone to quit. Defer instead, run the blocking Core Audio teardown
+    // on a background queue and reply through the main run loop in the modal-panel
+    // mode AppKit uses while termination is pending. A deadline bounds the wait.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if terminationApproved { return .terminateNow }
-        guard !terminationPending else { return .terminateCancel }
+        guard !terminationPending else { return .terminateLater }
+        guard let teardown = model.prepareForTermination() else { return .terminateNow }
         terminationPending = true
-        let deadline = Task { @MainActor in
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            finishTermination(sender)
+        let reply = TerminationReply()
+        DispatchQueue.global(qos: .userInitiated).async {
+            teardown()
+            reply.send()
         }
-        Task { @MainActor in
-            await model.shutdown()
-            deadline.cancel()
-            finishTermination(sender)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) {
+            engineLog.error("Core Audio teardown exceeded the quit deadline")
+            reply.send()
         }
-        // Returning to the normal run loop lets the main-actor cleanup execute.
-        // AppKit's terminate-later modal loop can block delivery of those jobs.
-        return .terminateCancel
-    }
-
-    private func finishTermination(_ sender: NSApplication) {
-        guard terminationPending else { return }
-        terminationPending = false
-        terminationApproved = true
-        sender.terminate(nil)
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
+    }
+}
+
+/// Replies to a deferred termination exactly once, on the main thread, in any run-loop mode.
+nonisolated private final class TerminationReply: Sendable {
+    private let sent = OSAllocatedUnfairLock(initialState: false)
+
+    func send() {
+        let first = sent.withLock { sent in
+            defer { sent = true }
+            return !sent
+        }
+        guard first else { return }
+        let modes = [CFRunLoopMode.commonModes.rawValue, RunLoop.Mode.modalPanel.rawValue as CFString] as CFArray
+        let main = CFRunLoopGetMain()
+        CFRunLoopPerformBlock(main, modes) {
+            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        CFRunLoopWakeUp(main)
+    }
+}
+
+/// Items for the main menu's Monitor menu.
+private struct MonitorCommands: View {
+    @ObservedObject var model: MonitorModel
+
+    var body: some View {
+        Button(model.phase.canStart ? "Start Monitoring" : "Stop Monitoring", action: model.toggleMonitoring)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.canToggleMonitoring)
+        Button(model.muted ? "Unmute Monitor" : "Mute Monitor", action: model.toggleMute)
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(model.phase != .running)
+        Divider()
+        Button("Export Diagnostics…") { model.report().saveInteractively() }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
     }
 }
 
@@ -84,11 +121,16 @@ private struct MonitorMenu: View {
             NSApp.activate()
         }
         Button(model.phase.canStart ? "Start Monitoring" : "Stop Monitoring", action: model.toggleMonitoring)
-            .disabled(model.phase.canStart ? !model.canStart : model.phase == .stopping)
+            .disabled(!model.canToggleMonitoring)
         Button(model.muted ? "Unmute Monitor" : "Mute Monitor", action: model.toggleMute)
             .disabled(model.phase != .running)
         Divider()
         Button("Export Diagnostics…") { model.report().saveInteractively() }
+        Button("About Sidetone") {
+            NSApp.activate()
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
+        Divider()
         Button("Quit Sidetone") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }

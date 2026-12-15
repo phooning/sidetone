@@ -6,8 +6,13 @@
     {
       "layers" : [
         {
-          "image-name" : "Electric Blue Waveform Icon.png",
-          "name" : "Electric Blue Waveform Icon"
+          "glass" : false,
+          "image-name" : "Waveform.svg",
+          "name" : "Waveform"
+        },
+        {
+          "image-name" : "Background.svg",
+          "name" : "Background"
         }
       ],
       "shadow" : {

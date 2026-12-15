@@ -5,9 +5,7 @@ import CoreAudio
 import Foundation
 import os
 
-nonisolated enum MicrophoneAuthorization: String, Codable {
-    case undetermined, requesting, authorized, denied, restricted, unknown
-
+nonisolated extension MicrophoneAuthorization {
     static var current: Self {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .notDetermined: .undetermined
@@ -17,15 +15,11 @@ nonisolated enum MicrophoneAuthorization: String, Codable {
         @unknown default: .unknown
         }
     }
+}
 
-    var failureMessage: String {
-        switch self {
-        case .denied: "Microphone access was denied. Allow Sidetone under Privacy & Security → Microphone."
-        case .restricted: "macOS restricts microphone access for Sidetone."
-        case .undetermined, .requesting: "Microphone permission is still pending. Respond to the macOS prompt and try again."
-        default: "Microphone authorization could not be confirmed."
-        }
-    }
+/// The selected device could not be resolved when (re)opening the route.
+private struct RouteUnavailable: LocalizedError {
+    var errorDescription: String? { "The selected audio route is unavailable. Reconnect the device and start again." }
 }
 
 @MainActor
@@ -67,7 +61,8 @@ final class MonitorModel: ObservableObject {
     private var lastOverloadSupport: Bool?
     private var lastSnapshot: STSnapshot?
     private var knownUIDs: Set<String> = []
-    private var suspended = false
+    private var sleeping = false
+    private var lastError: String?
     @Published private var preparing = false
 
     init(defaults: UserDefaults? = .standard) {
@@ -77,8 +72,10 @@ final class MonitorModel: ObservableObject {
 
     var selectedInput: Endpoint? { Endpoint.selected(configuration.inputUID, in: devices, output: false) }
     var selectedOutput: Endpoint? { Endpoint.selected(configuration.outputUID, in: devices, output: true) }
+    /// Whether the Start/Stop control is currently actionable.
+    var canToggleMonitoring: Bool { phase.canStart ? canStart : phase != .stopping }
     var canStart: Bool {
-        phase.canStart && !suspended && !preparing && closing == nil &&
+        phase.canStart && !sleeping && !preparing && closing == nil &&
         selectedInput.map { configuration.channel < $0.inputCount } == true && selectedOutput != nil
     }
 
@@ -180,6 +177,9 @@ final class MonitorModel: ObservableObject {
         if phase == .stopped && sessionDate == nil {
             let nextStatus = canStart ? "Ready to monitor." : "Choose an available input and output."
             if status != nextStatus { status = nextStatus }
+        } else if phase == .suspended && canStart {
+            let nextStatus = "The selected devices are available. Start monitoring to resume."
+            if status != nextStatus { status = nextStatus }
         }
     }
 
@@ -224,7 +224,7 @@ final class MonitorModel: ObservableObject {
 
     private func saveConfiguration() {
         if let defaults { configuration.save(to: defaults) }
-        if phase == .failed || sessionDate != nil {
+        if phase == .failed || phase == .suspended || sessionDate != nil {
             transition(.stopped, canStart ? "Ready to monitor." : "Choose an available input and output.")
         } else {
             refreshDevices()
@@ -253,6 +253,7 @@ final class MonitorModel: ObservableObject {
         lastClock = nil
         lastBufferNote = nil
         lastOverloadSupport = nil
+        lastError = nil
         sessionDate = Date()
         muted = true
         let trace = StartupTrace()
@@ -312,7 +313,7 @@ final class MonitorModel: ObservableObject {
             guard let input = Endpoint.selected(config.inputUID, in: devices, output: false),
                   let output = Endpoint.selected(config.outputUID, in: devices, output: true),
                   config.channel < input.inputCount else {
-                throw AudioFailure("The selected audio route is unavailable. Reconnect the device and start again.")
+                throw RouteUnavailable()
             }
             guard expectedOutput == nil || expectedOutput == output else {
                 throw AudioFailure("The output changed. Confirm the output and start again.")
@@ -374,8 +375,14 @@ final class MonitorModel: ObservableObject {
             if !released {
                 transition(.failed, "Core Audio did not release the failed route. Quit and reopen Sidetone.")
             } else if !cancelled {
-                transition(.failed, microphoneAuthorization == .authorized ? error.localizedDescription :
-                           microphoneAuthorization.failureMessage)
+                if microphoneAuthorization != .authorized {
+                    transition(.failed, microphoneAuthorization.failureMessage)
+                } else if recovering && error is RouteUnavailable {
+                    // The device left during recovery. Keep the selection and wait for the user.
+                    transition(.suspended, "The selected device disconnected. Reconnect it and start monitoring again.")
+                } else {
+                    transition(.failed, error.localizedDescription)
+                }
             } else if phase == .stopping {
                 transition(.stopped, "Monitoring stopped.")
             } else if let timedOutOperation, phase == .failed {
@@ -416,12 +423,13 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    private func finish(_ message: String, failed: Bool = false, serviceReset: Bool = false) {
+    /// Ends monitoring in `outcome` (.stopped, .suspended or .failed) after the route is released.
+    private func finish(_ message: String, outcome: EnginePhase = .stopped, serviceReset: Bool = false) {
         lifecycle?.cancel()
         startupDeadline?.cancel()
         watchdog?.cancel()
         guard session != nil else {
-            transition(failed ? .failed : .stopped, message)
+            transition(outcome, message)
             return
         }
         session?.realtime?.disarm()
@@ -430,7 +438,7 @@ final class MonitorModel: ObservableObject {
             guard let self else { return }
             let released = await self.releaseSession(serviceReset: serviceReset)
             guard !Task.isCancelled else { return }
-            self.transition(failed || !released ? .failed : .stopped, released ? message :
+            self.transition(released ? outcome : .failed, released ? message :
                             "Core Audio did not release the route. Quit and reopen Sidetone.")
         }
     }
@@ -465,9 +473,14 @@ final class MonitorModel: ObservableObject {
         refreshDevices()
         if event == .service {
             serviceRestarted()
-        } else if event == .outputRoute || selectedOutput != session.output {
-            finish("Output disconnected or switched. Check your headphones and start again.", failed: true)
-        } else {
+            return
+        }
+        switch RoutePolicy.response(to: event, outputUnchanged: selectedOutput == session.output) {
+        case .suspend:
+            addEvent("Selected output disconnected or changed.")
+            finish("The selected output disconnected or changed. Monitoring is suspended until you reconnect it " +
+                   "or choose an output and start again.", outcome: .suspended)
+        case .recover:
             recover(session: session, reason: event == .input ? "Input changed" : "Audio device configuration changed")
         }
     }
@@ -479,7 +492,7 @@ final class MonitorModel: ObservableObject {
         let output = session.output
         guard recovery.consume(outputUnchanged: selectedOutput == output) else {
             finish("\(reason). The recovery limit was reached or the output changed. Start again.",
-                   failed: true)
+                   outcome: .failed)
             return
         }
         counters.restartAttempts += 1
@@ -512,7 +525,7 @@ final class MonitorModel: ObservableObject {
                       let realtime = monitored.realtime else { return }
                 guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
                     self.microphoneAuthorization = .current
-                    self.finish("Microphone access was revoked. Check Privacy & Security settings.", failed: true)
+                    self.finish("Microphone access was revoked. Check Privacy & Security settings.", outcome: .failed)
                     return
                 }
                 guard let snapshot = monitored.trace.sample() else { return }
@@ -522,7 +535,8 @@ final class MonitorModel: ObservableObject {
                 guard !Task.isCancelled, self.session === monitored, self.phase == .running else { return }
                 self.lastActualRate = actualRate
                 guard routeUnchanged else {
-                    self.finish("The output route changed. Check your headphones and start again.", failed: true)
+                    self.finish("The selected output disconnected or changed. Monitoring is suspended until you " +
+                                "reconnect it or choose an output and start again.", outcome: .suspended)
                     return
                 }
                 if snapshot.layoutFaults > 0 || st_is_disarmed(realtime.pointer) {
@@ -547,7 +561,8 @@ final class MonitorModel: ObservableObject {
     private func serviceRestarted() {
         guard !shuttingDown else { return }
         if !phase.canStart || session != nil {
-            finish("The audio service restarted. Check the route and start again.", failed: true, serviceReset: true)
+            finish("The macOS audio service restarted. Check the route and start again.", outcome: .suspended,
+                   serviceReset: true)
         } else {
             addEvent("The audio service restarted.")
         }
@@ -555,27 +570,30 @@ final class MonitorModel: ObservableObject {
     }
 
     func willSleep() {
-        suspended = true
-        if !phase.canStart { finish("Monitoring stopped for sleep. Start again after wake.") }
+        sleeping = true
+        addEvent("Mac is going to sleep.")
+        if !phase.canStart { finish("Monitoring suspended for sleep. Start monitoring again after wake.", outcome: .suspended) }
     }
 
     func didWake() {
-        suspended = false
-        refreshDevices(rebuildRouteListeners: true)
+        sleeping = false
         addEvent("Mac woke from sleep.")
+        refreshDevices(rebuildRouteListeners: true)
     }
 
-    func shutdown() async {
+    /// Synchronous part of quitting: cancels pending work and silences the callback
+    /// at once. Returns the blocking Core Audio teardown, if a route is open, for the
+    /// caller to run off the main thread. Process exit releases anything left.
+    func prepareForTermination() -> (@Sendable () -> Void)? {
         shuttingDown = true
         lifecycle?.cancel()
         startupDeadline?.cancel()
         watchdog?.cancel()
         session?.realtime?.disarm()
-        let listeners = catalogListeners + routeListeners
-        catalogListeners = []
-        routeListeners = []
-        _ = await releaseSession()
-        await Task.detached { listeners.forEach { $0.remove() } }.value
+        // A close already in flight owns the session; running a second one concurrently is unsafe.
+        guard let session, closing == nil else { return nil }
+        self.session = nil
+        return { _ = session.close() }
     }
 
     private func rememberRoute(_ session: HALSession) {
@@ -599,6 +617,7 @@ final class MonitorModel: ObservableObject {
     private func transition(_ phase: EnginePhase, _ status: String) {
         self.phase = phase
         self.status = status
+        if phase == .failed || phase == .suspended { lastError = status }
         addEvent("\(phase.rawValue) — \(status)")
         engineLog.info("\(phase.rawValue, privacy: .public): \(status, privacy: .public)")
     }
@@ -624,8 +643,11 @@ final class MonitorModel: ObservableObject {
         if let live { total.accumulate(live) }
         let snapshot = live ?? lastSnapshot
         return DiagnosticReport(
-            exportedAt: Date(), macOS: ProcessInfo.processInfo.operatingSystemVersionString,
-            state: phase, status: status, configuration: configuration, monitorMuted: muted, sessionStartedAt: sessionDate,
+            exportedAt: Date(),
+            application: ApplicationInfo.from(Bundle.main.infoDictionary, bundleIdentifier: Bundle.main.bundleIdentifier),
+            macOS: ProcessInfo.processInfo.operatingSystemVersionString,
+            state: phase, status: status, lastError: lastError, configuration: configuration, monitorMuted: muted,
+            sessionStartedAt: sessionDate,
             sessionDurationSeconds: activeSeconds + (activeSince.map(Self.seconds) ?? 0),
             input: lastInput, output: lastOutput,
             routeNominalRateHz: lastNominalRate, routeActualRateHz: lastActualRate,

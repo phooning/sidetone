@@ -211,6 +211,137 @@ final class RealtimeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(disarmed.disarmedTicks, signal.firstSignalTicks)
     }
 
+    func testMuteAndUnmuteAtRealRampLengthHaveBoundedSampleSteps() throws {
+        // 48 kHz with the app's 5 ms ramp.
+        let rampFrames: UInt32 = 240
+        let rt = try makeProcessor(ramp: rampFrames)
+        defer { st_destroy(rt) }
+        let level: Float = 0.5
+        let gain = MonitorConfiguration.linearGain(0)
+        st_arm(rt)
+        var rendered: [Float] = []
+        st_set_gain(rt, gain)
+        for _ in 0..<4 { rendered += left(render(rt, mono: Array(repeating: level, count: 128))) }
+        st_set_gain(rt, 0) // mute
+        for _ in 0..<4 { rendered += left(render(rt, mono: Array(repeating: level, count: 128))) }
+        st_set_gain(rt, gain) // unmute
+        for _ in 0..<4 { rendered += left(render(rt, mono: Array(repeating: level, count: 128))) }
+
+        let maximumStep = zip(rendered, rendered.dropFirst()).map { abs($1 - $0) }.max() ?? 0
+        XCTAssertLessThanOrEqual(maximumStep, level * gain / Float(rampFrames) + 1e-6)
+        XCTAssertEqual(rendered[511], level * gain, accuracy: 1e-6)
+        XCTAssertEqual(rendered[1023], 0)
+        XCTAssertEqual(rendered.last ?? 0, level * gain, accuracy: 1e-6)
+        XCTAssertTrue(rendered.allSatisfy(\.isFinite))
+    }
+
+    func testRampIsContinuousAcrossIrregularBlockSizes() throws {
+        let rt = try makeProcessor(ramp: 8)
+        defer { st_destroy(rt) }
+        st_arm(rt)
+        st_set_gain(rt, 1)
+        var rendered: [Float] = []
+        for size in [1, 3, 2, 1, 5, 4] {
+            rendered += left(render(rt, mono: Array(repeating: 1, count: size)))
+        }
+        let expected: [Float] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+        XCTAssertEqual(rendered.count, expected.count)
+        for (value, target) in zip(rendered, expected) { XCTAssertEqual(value, target, accuracy: 1e-6) }
+    }
+
+    func testGainReversalMidRampStartsFromCurrentLevel() throws {
+        let rt = try makeProcessor(ramp: 4)
+        defer { st_destroy(rt) }
+        st_arm(rt)
+        st_set_gain(rt, 1)
+        XCTAssertEqual(left(render(rt, mono: [1, 1])), [0.25, 0.5])
+        st_set_gain(rt, 0)
+        XCTAssertEqual(left(render(rt, mono: [1, 1, 1, 1])), [0.375, 0.25, 0.125, 0])
+        XCTAssertTrue(st_is_silent(rt))
+    }
+
+    func testTimestampGapFadesBackInInsteadOfJumpingToFullGain() throws {
+        let rt = try makeProcessor(ramp: 4)
+        defer { st_destroy(rt) }
+        st_arm(rt)
+        st_set_gain(rt, 1)
+        _ = render(rt, mono: [1, 1, 1, 1], inputTime: 0, outputTime: 0)
+        XCTAssertEqual(left(render(rt, mono: [1, 1, 1, 1], inputTime: 4, outputTime: 4)), [1, 1, 1, 1])
+        // HAL skipped frames: the block after the gap restarts the ramp from silence.
+        XCTAssertEqual(left(render(rt, mono: [1, 1, 1, 1], inputTime: 100, outputTime: 100)), [0.25, 0.5, 0.75, 1])
+        XCTAssertEqual(st_snapshot(rt).timestampGaps, 1)
+    }
+
+    func testEmptyAndMissingBuffersAreSilentAndCounted() throws {
+        let rt = try makeProcessor(ramp: 1)
+        defer { st_destroy(rt) }
+        st_arm(rt)
+        st_set_gain(rt, 1)
+        XCTAssertEqual(render(rt, mono: [], frames: 0), [])
+        XCTAssertEqual(render(rt, mono: [0.5], frames: 0), [])
+        let snapshot = st_snapshot(rt)
+        XCTAssertEqual(snapshot.callbacks, 2)
+        XCTAssertEqual(snapshot.underruns, 2)
+        XCTAssertEqual(snapshot.outputFrames, 0)
+        // A null client is ignored without touching the buffers.
+        let input = PCMList([[1]], channels: [1])
+        let output = PCMList([[0.25, 0.25]], channels: [2])
+        var stamp = AudioTimeStamp()
+        XCTAssertEqual(st_io(0, &stamp, input.list.unsafePointer, &stamp, output.list.unsafeMutablePointer, &stamp, nil),
+                       noErr)
+        XCTAssertEqual(output.samples(0), [0.25, 0.25])
+    }
+
+    func testRepeatedCreateArmProcessDisarmDestroyIsIndependent() throws {
+        for iteration in 0..<2_000 {
+            let rt = try makeProcessor(ramp: 2)
+            st_set_gain(rt, 1)
+            XCTAssertTrue(st_arm(rt))
+            _ = render(rt, mono: [0.5, 0.5, 0.5])
+            let snapshot = st_snapshot(rt)
+            XCTAssertEqual(snapshot.callbacks, 1, "iteration \(iteration)")
+            XCTAssertEqual(snapshot.inputFrames, 3)
+            st_disarm(rt)
+            XCTAssertTrue(st_is_disarmed(rt))
+            XCTAssertFalse(st_arm(rt))
+            st_destroy(rt)
+        }
+    }
+
+    func testSnapshotsAreSafeWhileAnotherThreadRenders() throws {
+        let rt = try makeProcessor(ramp: 16)
+        defer { st_destroy(rt) }
+        st_arm(rt)
+        let blocks = 5_000
+        let address = UInt(bitPattern: UnsafeMutableRawPointer(rt))
+        let renderer = Thread {
+            guard let pointer = OpaquePointer(bitPattern: address) else { return }
+            let input = PCMList([Array(repeating: 0.25, count: 64)], channels: [1])
+            let output = PCMList([Array(repeating: 0, count: 128)], channels: [2])
+            var stamp = AudioTimeStamp()
+            for _ in 0..<blocks {
+                _ = st_io(0, &stamp, input.list.unsafePointer, &stamp, output.list.unsafeMutablePointer, &stamp,
+                          UnsafeMutableRawPointer(pointer))
+            }
+        }
+        renderer.start()
+        var last: UInt64 = 0
+        var toggle = false
+        while !renderer.isFinished {
+            toggle.toggle()
+            st_set_gain(rt, toggle ? 1 : 0)
+            let snapshot = st_snapshot(rt)
+            XCTAssertGreaterThanOrEqual(snapshot.callbacks, last)
+            XCTAssertTrue(snapshot.outputPeak.isFinite && snapshot.outputPeak <= 0.25)
+            last = snapshot.callbacks
+        }
+        XCTAssertEqual(st_snapshot(rt).callbacks, UInt64(blocks))
+    }
+
+    private func left(_ interleaved: [Float]) -> [Float] {
+        stride(from: 0, to: interleaved.count, by: 2).map { interleaved[$0] }
+    }
+
     private func makeProcessor(ramp: UInt32) throws -> OpaquePointer {
         let map = STLayout(input: STChannel(buffer: 0, channel: 0, channels: 1),
                            left: STChannel(buffer: 0, channel: 0, channels: 2),

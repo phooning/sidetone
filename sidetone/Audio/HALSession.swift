@@ -40,10 +40,6 @@ nonisolated final class RealtimeState: @unchecked Sendable {
     var snapshot: STSnapshot { st_snapshot(pointer) }
 }
 
-nonisolated enum HALChange: Sendable {
-    case outputRoute, topology, input, format, service
-}
-
 // Startup owns the session on its setup task. The UI adopts it only after that
 // task ends. Event delivery has access to the atomic RT state, not session mutation.
 nonisolated final class HALSession: @unchecked Sendable {

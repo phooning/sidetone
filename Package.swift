@@ -8,6 +8,8 @@ let package = Package(
         .target(name: "SidetoneRealtime", path: "sidetone/Audio/Realtime", publicHeadersPath: ".",
                 linkerSettings: [.linkedFramework("CoreAudio")]),
         .target(name: "SidetoneCore", dependencies: ["SidetoneRealtime"], path: "sidetone/Audio/Core"),
-        .testTarget(name: "SidetoneTests", dependencies: ["SidetoneCore", "SidetoneRealtime"])
+        .testTarget(name: "SidetoneTests", dependencies: ["SidetoneCore", "SidetoneRealtime"]),
+        // Read-only checks against attached devices. Skipped unless SIDETONE_HARDWARE_TESTS=1.
+        .testTarget(name: "SidetoneHardwareTests", dependencies: ["SidetoneCore"])
     ]
 )

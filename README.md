@@ -13,18 +13,39 @@ Select your output device to monitor the interface’s microphone signal through
 
 <img width="649" height="662" alt="Screenshot 2026-12-12 at 14 48 26" src="https://github.com/user-attachments/assets/69d725f0-87c9-4510-ada8-d387d65ef3a6" />
 
+## Requirements, installation and privacy
+
+- macOS 27.2 or later on Apple silicon (arm64). The build is arm64-only.
+- Install by unzipping the release archive and moving `Sidetone.app` to `/Applications`. An upgrade replaces the app in place. Settings (devices by hardware UID, channel, gain, buffer) are stored in the app's sandbox preferences and survive upgrades.
+- Sidetone asks for microphone access on the first start. It never records, stores or transmits audio, and it has no network access, telemetry or update checks. Diagnostic reports are written only where you save them.
+- Check the download before opening it: put the `.zip` and its `.sha256` file in one folder and run `shasum -a 256 -c Sidetone-<version>-macOS-arm64-unnotarized.zip.sha256` there. It must print `OK`.
+
+### Unnotarized releases and Gatekeeper
+
+Releases are currently **ad hoc signed and not notarized** (file name ends in `-unnotarized`), because Sidetone is distributed without a paid Apple Developer Program membership. The app still has the hardened runtime and App Sandbox, but macOS cannot check who made it, so Gatekeeper blocks the first open of a downloaded copy. To allow it, use Apple's supported per-app procedure ([Apple Support: open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)):
+
+1. Open `Sidetone.app` from `/Applications`. macOS says it cannot verify the app; click **Done** (do not move it to the Bin).
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the message about Sidetone. This button appears for about an hour after the blocked attempt.
+3. Authenticate, then click **Open** in the confirmation that follows.
+
+macOS remembers this decision for that copy of the app. A new version replaces the app and asks again. There is no need to turn Gatekeeper off or to remove quarantine attributes with `xattr`, and neither is recommended.
+
+**Microphone permission and updates.** macOS keys the microphone permission of an ad hoc–signed app to the exact build (its code hash), not to a developer certificate. After installing a new version, macOS may therefore ask for microphone access again, or Sidetone may show access as denied while **System Settings → Privacy & Security → Microphone** still lists an old Sidetone entry as enabled. If that happens, turn the Sidetone entry off and on, or remove it with the **−** button and start monitoring again to get a fresh prompt. As a last resort, `tccutil reset Microphone com.asynthetic.sidetone` clears Sidetone's microphone decision (only Sidetone's). Saved settings are unaffected because they follow the bundle identifier. A future Developer ID–signed build keeps one stable identity across updates.
+
 ## Build and test
 
-This project retains its original bundle identity, automatic signing team, and macOS 27.2 deployment target. Open `sidetone.xcodeproj` with Xcode 27.2 or run the following from the repository root.
+The Xcode project (`sidetone.xcodeproj`, scheme **Sidetone**) is the single source of the app name, version, build number, bundle identifier and signing team. The scripts read those values from it.
 
 ```sh
-xcodebuild -project sidetone.xcodeproj -scheme sidetone -configuration Release \
-  -destination 'platform=macOS' -derivedDataPath /tmp/sidetone-build build
-swift test --scratch-path /tmp/sidetone-tests
-open /tmp/sidetone-build/Build/Products/Release/sidetone.app
+scripts/test.sh                 # deterministic unit tests (no hardware, no permission)
+scripts/test.sh --hardware      # also read-only checks of attached audio devices
+scripts/build.sh                # Release, arm64, the project's own development signing (this Mac only)
+scripts/build.sh --adhoc        # same, ad hoc signed: no Apple account, certificate or profile
+scripts/verify.sh [--adhoc] APP # metadata, icon, architecture, entitlements, signature
+scripts/release.sh              # tests + ad hoc build + verify → dist/Sidetone-<v>-macOS-arm64-unnotarized.zip + .sha256
 ```
 
-For a local ad hoc build without a development certificate, append `CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=` to the build command. Use a consistent signature when testing microphone authorization across builds. SwiftPM compiles the same C callback and Swift configuration, format, and recovery policy sources as the app.
+`scripts/release.sh` needs no credentials: it signs ad hoc, removes the debugging entitlement and checks that no team, certificate or provisioning profile is embedded. With a paid membership later, `scripts/release.sh --signing developer-id --notarize` archives, exports with a Developer ID Application certificate, notarizes with `NOTARY_PROFILE` (a `notarytool` keychain profile), staples and verifies; that artifact has no suffix. `--signing development` produces a `-development` archive for this Mac only. See `docs/production-readiness.md` for the release checklist and the manual verification matrix.
 
 ## Monitoring
 
@@ -33,7 +54,7 @@ For a local ad hoc build without a development certificate, append `CODE_SIGN_ID
 3. Close the window to keep monitoring from the menu bar. The menu can reopen the window, mute, stop, and export diagnostics.
 4. Use **Auto** for a 128-frame request on a private aggregate where supported. Choose a larger buffer if overloads or gaps persist. An explicit change to a physical device’s buffer size may also affect other apps using that device. Recheck the actual size in Diagnostics.
 
-Sidetone requires an explicitly selected output and leaves the built-in speaker endpoint out of the selector. A headphone removal or a change to the active output route disarms the callback and requires an explicit restart. External devices can feed speakers if selected. Input/format changes may rebuild the same route once per session if the selected output and source remain stable. Sleep and audio-service resets end the session and require a fresh start. If a USB reconnect takes longer than the retry, reselect the device if needed and start again. A driver may publish a different UID after a port change and require reselection.
+When the selected output disappears or changes, monitoring is **suspended**: it never moves to another output. Reconnect the device or choose another output, then start again. Sleep and audio-service restarts also suspend monitoring. Sidetone requires an explicitly selected output and leaves the built-in speaker endpoint out of the selector. A headphone removal or a change to the active output route disarms the callback and requires an explicit restart. External devices can feed speakers if selected. Input/format changes may rebuild the same route once per session if the selected output and source remain stable. Sleep and audio-service resets end the session and require a fresh start. If a USB reconnect takes longer than the retry, reselect the device if needed and start again. A driver may publish a different UID after a port change and require reselection.
 
 If the meter stays quiet, stop monitoring, try another input channel, and verify the physical input and phantom power on the interface. Check **System Settings → Privacy & Security → Microphone** if permission is denied. If you hear distortion, export a report before stopping and note its onset time. Input clips, invalid samples, timestamp gaps, and overloads can help correlate the symptom with the capture or transport stage. Clean counters alone cannot establish which hardware or driver component caused audible distortion.
 
@@ -57,7 +78,7 @@ HAL device discovery, setup, and teardown run off the UI thread. After authoriza
 
 ## Diagnostics
 
-The front-window meters update at 25 Hz. Expanded diagnostics refresh about once a second while visible. Both suspend when the window is hidden. The JSON report includes device UIDs, nominal and HAL-reported actual rates where available, frame sizes, capability ranges, safety offsets, device/stream latency, clipped and invalid sample counts, callbacks and frames, buffer mismatches, timestamp gaps, overload notifications, reconnections, restart attempts, active duration, and up to 128 recent timestamped events. The existing `rmsDBFS` and `peakDBFS` fields describe mic input. Separate output RMS, peak, and headroom fields describe the playback signal. Silence omits the dBFS and headroom values.
+The front-window meters sample at 25 Hz (every 40 ms) and redraw only when a level changes by at least 0.5 dB. Expanded diagnostics refresh about once a second while visible. Both stop when the window is closed, minimized or fully covered; monitoring itself continues. The JSON report includes device UIDs, nominal and HAL-reported actual rates where available, frame sizes, capability ranges, safety offsets, device/stream latency, clipped and invalid sample counts, callbacks and frames, buffer mismatches, timestamp gaps, overload notifications, reconnections, restart attempts, active duration, and up to 128 recent timestamped events. The existing `rmsDBFS` and `peakDBFS` fields describe mic input. Separate output RMS, peak, and headroom fields describe the playback signal. Silence omits the dBFS and headroom values.
 
 The report includes microphone authorization and a startup timeline with wall-clock and elapsed times. The callback writes first-invocation, first nonempty input and output, and first nonzero input times into preallocated atomic state. The **Startup** log also identifies blocking HAL operations, including object IDs and selectors for listener setup. Other Console categories are **Devices**, **Engine**, **Recovery**, and **Diagnostics**. Reports contain local configuration and counters. Sidetone never stores microphone audio or sends reports over the network.
 

@@ -66,7 +66,7 @@ struct ContentView: View {
                               systemImage: model.phase.canStart ? "play.fill" : "stop.fill")
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.phase.canStart ? !model.canStart : model.phase == .stopping)
+                    .disabled(!model.canToggleMonitoring)
 
                     Button(action: model.toggleMute) {
                         Label(model.muted ? "Unmute" : "Mute",
@@ -120,6 +120,10 @@ struct ContentView: View {
                 Text(model.phase == .running && model.muted ? "Monitor muted." : model.status)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if model.microphoneAuthorization.requiresSystemSettings {
+                    Button("Open Microphone Privacy Settings…", action: openMicrophoneSettings)
+                        .buttonStyle(.link)
+                }
             }
             Spacer(minLength: 4)
             Label(model.phase.rawValue, systemImage: statusIcon)
@@ -133,6 +137,7 @@ struct ContentView: View {
         switch model.phase {
         case .running: model.muted ? "speaker.slash" : "checkmark.circle.fill"
         case .failed: "exclamationmark.circle"
+        case .suspended: "pause.circle"
         case .stopped: "circle"
         default: "arrow.trianglehead.clockwise"
         }
@@ -141,9 +146,14 @@ struct ContentView: View {
     private var statusColor: Color {
         switch model.phase {
         case .running: model.muted ? .secondary : .green
-        case .failed: .orange
+        case .failed, .suspended: .orange
         default: .secondary
         }
+    }
+
+    private func openMicrophoneSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     private func devicePicker(output: Bool) -> some View {
@@ -169,23 +179,38 @@ struct ContentView: View {
 private struct SignalMeters: View {
     let model: MonitorModel
     let active: Bool
+    /// Meter cadence (25 Hz). The audio callback is unaffected; it only publishes atomics.
+    static let interval = Duration.milliseconds(40)
     @State private var snapshot: STSnapshot?
+    @State private var shown: MeterReading?
     @State private var monitorClipping = false
+
+    /// Meter values at display resolution (0.5 dB), used to skip redundant redraws.
+    private struct MeterReading: Equatable {
+        let levels: [Int]
+        let hasOutput: Bool
+
+        init?(_ snapshot: STSnapshot?) {
+            guard let snapshot else { return nil }
+            levels = [snapshot.inputRMS, snapshot.inputPeak, snapshot.outputRMS, snapshot.outputPeak].map {
+                DiagnosticReport.decibels($0).map { Int(($0 * 2).rounded()) } ?? Int.min
+            }
+            hasOutput = snapshot.outputFrames > 0
+        }
+    }
 
     var body: some View {
         VStack(spacing: 9) {
             meter("Mic input", rms: snapshot?.inputRMS, peak: snapshot?.inputPeak) {
-                if let inputPeak = snapshot?.inputPeak, inputPeak >= 1 {
-                    Text("Full scale").foregroundStyle(.orange)
-                }
+                StableText((snapshot?.inputPeak ?? 0) >= 1 ? "Full scale" : "", template: "Full scale")
+                    .foregroundStyle(.orange)
             }
 
             meter("Monitor output", rms: snapshot?.outputRMS, peak: snapshot?.outputPeak,
                   clipping: monitorClipping) {
-                if monitorClipping {
-                    Text("Clipping").foregroundStyle(.orange)
-                }
-                Text(headroomText)
+                StableText(monitorClipping ? "Clipping" : "", template: "Clipping")
+                    .foregroundStyle(.orange)
+                StableText(headroomText, template: "Headroom 188.8 dB")
                     .foregroundStyle(.secondary)
                     .help("Distance from the monitor output peak to 0 dBFS")
             }
@@ -193,6 +218,7 @@ private struct SignalMeters: View {
         .task(id: active) {
             guard active else {
                 snapshot = nil
+                shown = nil
                 monitorClipping = false
                 return
             }
@@ -204,9 +230,16 @@ private struct SignalMeters: View {
                     clipUntil = .now + .milliseconds(1200)
                 }
                 lastClips = current?.outputClips ?? 0
-                monitorClipping = clipUntil.map { $0 > .now } ?? false
-                snapshot = current
-                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                let clipping = clipUntil.map { $0 > .now } ?? false
+                if monitorClipping != clipping { monitorClipping = clipping }
+                // Redraw only when the meters would visibly change: SwiftUI layout
+                // dominates the app's CPU use while the window is visible.
+                let reading = MeterReading(current)
+                if reading != shown {
+                    shown = reading
+                    snapshot = current
+                }
+                do { try await Task.sleep(for: SignalMeters.interval) } catch { return }
             }
         }
     }
@@ -228,7 +261,7 @@ private struct SignalMeters: View {
                 detail()
                     .font(.caption)
                     .monospacedDigit()
-                Text(peakDB.map { String(format: "%.1f dBFS", $0) } ?? "−∞ dBFS")
+                StableText(peakDB.map { String(format: "%.1f dBFS", $0) } ?? "−∞ dBFS", template: "−188.8 dBFS")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Peak")
@@ -252,6 +285,31 @@ private struct SignalMeters: View {
     }
 
     private func fraction(_ decibels: Double?) -> Double { max(0, min(1, ((decibels ?? -60) + 60) / 60)) }
+}
+
+/// Text whose changes never resize its container. The template reserves the
+/// largest expected width; the live string is drawn in an overlay. Without this,
+/// every meter text change re-measured the whole scroll view (Time Profiler:
+/// ~40 % of main-thread samples in ScrollView sizeThatFits).
+private struct StableText: View {
+    let text: String
+    let template: String
+
+    init(_ text: String, template: String) {
+        self.text = text
+        self.template = template
+    }
+
+    var body: some View {
+        Text(template)
+            .hidden()
+            .overlay(alignment: .trailing) {
+                Text(text).lineLimit(1).fixedSize()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+            .accessibilityHidden(text.isEmpty)
+    }
 }
 
 private struct DiagnosticsView: View {

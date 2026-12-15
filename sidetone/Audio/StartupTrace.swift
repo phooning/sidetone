@@ -2,12 +2,6 @@ import CoreAudio
 import Foundation
 import os
 
-nonisolated struct StartupEvent: Codable, Equatable {
-    let time: Date
-    let elapsedMilliseconds: Double
-    let message: String
-}
-
 nonisolated final class StartupTrace: Sendable {
     private struct State: Sendable {
         var events: [StartupEvent] = []

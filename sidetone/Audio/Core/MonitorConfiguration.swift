@@ -38,18 +38,44 @@ nonisolated struct MonitorConfiguration: Codable, Equatable {
     }
 }
 
-enum EnginePhase: String, Codable {
+nonisolated enum EnginePhase: String, Codable, Sendable {
     case stopped = "Stopped"
     case starting = "Starting"
     case running = "Running"
     case recovering = "Recovering"
     case stopping = "Stopping"
+    /// Monitoring ended because the environment changed (selected output lost,
+    /// sleep, audio service restart). The selection is kept and nothing restarts
+    /// until the user starts monitoring again.
+    case suspended = "Suspended"
     case failed = "Failed"
 
-    var canStart: Bool { self == .stopped || self == .failed }
+    var canStart: Bool { self == .stopped || self == .suspended || self == .failed }
 }
 
-struct RecoveryBudget {
+nonisolated enum HALChange: Sendable {
+    case outputRoute, topology, input, format, service
+}
+
+/// How a live route responds to a Core Audio change notification.
+nonisolated enum RouteResponse: Equatable, Sendable {
+    /// Stop and wait for the user. Used whenever the selected output may be gone
+    /// or different: live monitoring is never moved to another output.
+    case suspend
+    /// Rebuild the same input → output route, subject to the recovery budget.
+    case recover
+}
+
+nonisolated enum RoutePolicy {
+    static func response(to event: HALChange, outputUnchanged: Bool) -> RouteResponse {
+        switch event {
+        case .outputRoute, .service: .suspend
+        case .topology, .input, .format: outputUnchanged ? .recover : .suspend
+        }
+    }
+}
+
+nonisolated struct RecoveryBudget {
     static let delay: Duration = .milliseconds(350)
     private(set) var remaining = 1
 
@@ -60,7 +86,7 @@ struct RecoveryBudget {
     }
 }
 
-struct CallbackProgress {
+nonisolated struct CallbackProgress {
     private var callbacks: UInt64 = 0
     private var inputFrames: UInt64 = 0
     private var outputFrames: UInt64 = 0
