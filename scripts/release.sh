@@ -3,6 +3,9 @@
 #
 #   scripts/release.sh [--signing adhoc|development|developer-id] [--notarize] [--skip-tests] [--force]
 #
+# <version> is MARKETING_VERSION from the Xcode project (MAJOR.MINOR.PATCH, e.g. 1.0.0);
+# the matching git tag is v<version>. The script does not create tags.
+#
 # Signing (default: adhoc, or $SIDETONE_SIGNING):
 #   adhoc         Ad hoc signature. Needs no Apple Developer membership, certificate,
 #                 team or provisioning profile. Hardened runtime and sandbox stay on.
@@ -33,7 +36,7 @@ while [[ $# -gt 0 ]]; do
         --notarize) notarize=1 ;;
         --skip-tests) skip_tests=1 ;;
         --force) force=1 ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
         *) die "unknown option $1" ;;
     esac
     shift

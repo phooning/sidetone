@@ -2,9 +2,10 @@
 
 All notable changes to Sidetone are recorded here.
 
-## [Unreleased] — 1.0 (build 1)
+## [1.0.0] — unreleased (build 1, tag `v1.0.0`)
 
 ### Changed
+- Version numbering: marketing version `1.0.0` (was `1.0`), build `1`, git tag `v1.0.0`, archive `Sidetone-1.0.0-macOS-arm64-unnotarized.zip`. The scripts reject a version that is not MAJOR.MINOR.PATCH.
 - The app, executable and Xcode scheme are named `Sidetone`.
 - The bundle identifier is now `com.asynthetic.sidetone` (was the template placeholder). Development builds ask for microphone permission again and start with default settings once.
 - Copyright (© 2026 Asynthetic LLC) and the Utilities category are in the app metadata; iOS template keys were removed from the Info.plist.

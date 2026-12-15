@@ -40,4 +40,9 @@ load_project_settings() {
     done < <(project_settings "${1:-Release}")
     [[ -n "${MARKETING_VERSION:-}" && -n "${CURRENT_PROJECT_VERSION:-}" ]] ||
         die "Couldn't read the version from $PROJECT"
+    # Versions are MAJOR.MINOR.PATCH (git tag vMAJOR.MINOR.PATCH); the build number is an integer.
+    [[ "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+        die "MARKETING_VERSION '$MARKETING_VERSION' must be MAJOR.MINOR.PATCH, e.g. 1.0.0"
+    [[ "$CURRENT_PROJECT_VERSION" =~ ^[0-9]+$ ]] ||
+        die "CURRENT_PROJECT_VERSION '$CURRENT_PROJECT_VERSION' must be an integer"
 }

@@ -79,7 +79,7 @@ Lock-free C callback with bounded frames, ramps, saturation and NaN handling; pr
 
 | File | Change | Reason |
 |---|---|---|
-| `sidetone.xcodeproj/project.xcproj` | Target/product `Sidetone`; `PRODUCT_BUNDLE_IDENTIFIER` set to `com.asynthetic.sidetone` (owner decision, F2); `NSHumanReadableCopyright` "© 2026 Asynthetic LLC"; removed iOS keys and device family | F2, F3, F10. Category (`public.app-category.utilities`), icon settings, team, entitlements, version 1.0 (1) unchanged. |
+| `sidetone.xcodeproj/project.xcproj` | Target/product `Sidetone`; `PRODUCT_BUNDLE_IDENTIFIER` set to `com.asynthetic.sidetone` (owner decision, F2); `NSHumanReadableCopyright` "© 2026 Asynthetic LLC"; removed iOS keys and device family | F2, F3, F10. Category (`public.app-category.utilities`), icon settings, team and entitlements unchanged. Version later standardized to 1.0.0 (build 1), tag v1.0.0 (§8). |
 | `sidetone.xcodeproj/xcshareddata/xcschemes/Sidetone.xcscheme` | New shared scheme | F7 |
 | `sidetone.xcodeproj/xcuserdata/…` | Removed from the index only | F7 |
 | `sidetone/Audio/Core/DiagnosticReport.swift` (new) | `DiagnosticReport`, `MonitorStats`, `MonitorEvent`, `StartupEvent`, `MicrophoneAuthorization`, `ApplicationInfo`; `format`, `application`, `lastError`; `jsonData()` | F8 |
@@ -125,7 +125,7 @@ Lock-free C callback with bounded frames, ramps, saturation and NaN handling; pr
 
 ### Application bundle metadata (Release)
 
-`CFBundleName`/`CFBundleDisplayName`/`CFBundleExecutable` Sidetone · `CFBundleIdentifier` com.asynthetic.sidetone · 1.0 (1) · `LSApplicationCategoryType` public.app-category.utilities · `NSHumanReadableCopyright` © 2026 Asynthetic LLC · `LSMinimumSystemVersion` 27.2 · `CFBundleIconName` AppIcon (Assets.car + AppIcon.icns compiled from `AppIcon.icon`; no `.appiconset` exists) · arm64 only · hardened runtime · entitlements: app-sandbox, device.audio-input, files.user-selected.read-write (+ get-task-allow from development signing).
+`CFBundleName`/`CFBundleDisplayName`/`CFBundleExecutable` Sidetone · `CFBundleIdentifier` com.asynthetic.sidetone · 1.0.0 (1) · `LSApplicationCategoryType` public.app-category.utilities · `NSHumanReadableCopyright` © 2026 Asynthetic LLC · `LSMinimumSystemVersion` 27.2 · `CFBundleIconName` AppIcon (Assets.car + AppIcon.icns compiled from `AppIcon.icon`; no `.appiconset` exists) · arm64 only · hardened runtime · entitlements: app-sandbox, device.audio-input, files.user-selected.read-write (+ get-task-allow from development signing).
 
 Finder/Dock/Spotlight presentation follows from these keys; I saw the menu bar show "Sidetone" with About/Hide/Quit Sidetone and the Monitor menu, but did not inspect Finder or Spotlight visually.
 
@@ -188,7 +188,7 @@ scripts/release.sh                    # → dist/Sidetone-<v>-macOS-arm64-unnota
 scripts/release.sh --force            # replace an existing artifact of the same version
 
 # Check it
-cd dist && shasum -a 256 -c Sidetone-1.0-macOS-arm64-unnotarized.zip.sha256
+cd dist && shasum -a 256 -c Sidetone-1.0.0-macOS-arm64-unnotarized.zip.sha256
 
 # Optional, with a future paid membership:
 xcrun notarytool store-credentials sidetone-notary   # once, interactive
@@ -196,7 +196,7 @@ NOTARY_PROFILE=sidetone-notary scripts/release.sh --signing developer-id --notar
 scripts/verify.sh --distribution build/release/export/Sidetone.app
 ```
 
-The version lives only in the Xcode project (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`); the scripts read it with `xcodebuild -showBuildSettings`. Bump `MARKETING_VERSION` for every published release: `release.sh` refuses to overwrite an existing artifact without `--force`, and users must be able to tell versions apart because each one goes through Gatekeeper again.
+The version lives only in the Xcode project (`MARKETING_VERSION` = 1.0.0, `CURRENT_PROJECT_VERSION` = 1; git tag `v1.0.0`); the scripts read it with `xcodebuild -showBuildSettings`. Bump `MARKETING_VERSION` for every published release: `release.sh` refuses to overwrite an existing artifact without `--force`, and users must be able to tell versions apart because each one goes through Gatekeeper again.
 
 ### Recommended next steps
 
@@ -223,7 +223,7 @@ Start every row muted, unmute at low gain, export a diagnostic report at the end
 | 7 | Repeated device switching | Stop, switch input/output/channel/buffer 10×, start each time | Each start succeeds; restarts counter 0; no growth in memory | Partly: 3 start/stop cycles on one route, memory stable |
 | 8 | Continuous monitoring | 24 h muted (or low gain), export reports at 0/1/8/24 h | No suspension, overloads/timestamp gaps near zero, flat memory | Not run |
 | 9 | Clean installation | Fresh user/Mac: download the ad hoc ZIP, verify checksum, unzip, move to /Applications, open | Gatekeeper blocks; **Open Anyway** in Privacy & Security allows it; mic prompt shows the usage string; defaults −24 dB, muted | Not run |
-| 10 | Upgrade | Build 1.0.1 ad hoc, install over 1.0 with settings saved and mic allowed | Settings kept (bundle ID); Gatekeeper asks again; mic may re-prompt or show denied until the entry is toggled | Not run |
+| 10 | Upgrade | Build 1.0.1 ad hoc, install over 1.0.0 with settings saved and mic allowed | Settings kept (bundle ID); Gatekeeper asks again; mic may re-prompt or show denied until the entry is toggled | Not run |
 
 ---
 
@@ -277,14 +277,14 @@ Launch time of the ad hoc release build: 277–309 ms to the first window over t
 |---|---|
 | `scripts/release.sh --force` (tests + ad hoc Release build + verify + package) | Passed. **40 tests, 0 failures**; hardware target skipped (no env vars) |
 | Debug build (`xcodebuild -configuration Debug`) | Succeeded, no warnings from project code |
-| Artifact | `dist/Sidetone-1.0-macOS-arm64-unnotarized.zip`, 1,379,301 B, SHA-256 `fc9f15ddbbee7eac5de70c1b5cae679cf8e41b006811341d0c7a7604cd208ea9`; `shasum -a 256 -c` → OK |
+| Artifact | `dist/Sidetone-1.0.0-macOS-arm64-unnotarized.zip`, 1,379,306 B, SHA-256 `ba0e8e1c4e656a31d6924bb48a6801c85f33274f32e48bbf31705f39ad1a59de`; `shasum -a 256 -c` → OK (rebuilt after §8) |
 | Unzipped app | `codesign --verify --deep --strict`: valid, satisfies its Designated Requirement. `Identifier=com.asynthetic.sidetone`, `Signature=adhoc`, `TeamIdentifier=not set`, flags `adhoc,runtime`. Entitlements: app-sandbox, device.audio-input, files.user-selected.read-write. arm64. 2.2 MiB. `verify.sh --adhoc`: all checks passed |
-| Info.plist | `CFBundleIdentifier` com.asynthetic.sidetone, 1.0 (1) |
+| Info.plist | `CFBundleIdentifier` com.asynthetic.sidetone, `CFBundleShortVersionString` 1.0.0, `CFBundleVersion` 1 |
 | `spctl -a -vv` | **rejected**, as expected for an unnotarized ad hoc app. Users go through Open Anyway |
 
 Not done in this pass: a quarantined download on another Mac, an upgrade between two ad hoc versions, listening tests, hot-plug, sleep/wake, permission denial and a 24-hour soak.
 
-Older artifacts from the first pass (`-adhoc.zip`, `-development.zip`) and an older `Sidetone-v0.1.0-macOS-arm64.zip` are still in `dist/` (git-ignored). Do not publish them.
+Older artifacts are still in `dist/` (git-ignored): `Sidetone-1.0-macOS-arm64-unnotarized.zip`, `-adhoc.zip`, `-development.zip` (all version 1.0) and `Sidetone-v0.1.0-macOS-arm64.zip`. Do not publish them.
 
 ### 7.5 Manual hardware tests: exact steps
 
@@ -295,8 +295,22 @@ Use the ad hoc artifact installed in `/Applications`. Open **Diagnostics** (expa
 3. **Row 5, sleep and wake.** While running, use Apple menu › Sleep for 30 s, then wake. *Expect:* Suspended, Start enabled, no automatic restart. Export the report; `restartAttempts` should not climb.
 4. **Row 6, permission denial.** Quit Sidetone. Run `tccutil reset Microphone com.asynthetic.sidetone`. Open the app and Start; click **Don't Allow**. *Expect:* Failed with a message and an "Open Microphone Privacy Settings…" button that opens the Microphone pane. Turn Sidetone on there, return and Start. Then, while it is running, turn it off in System Settings. *Expect:* monitoring stops within about 2 s.
 5. **Row 9, clean install with Gatekeeper.** On another Mac or a new user account: download the ZIP and `.sha256` through a browser (so they get quarantined), then run `shasum -a 256 -c …sha256`. Unzip, move the app to /Applications and open it. *Expect:* a "cannot verify" dialog; click **Done**. In System Settings › Privacy & Security click **Open Anyway**, authenticate, then **Open**. *Expect:* the app opens; the first Start shows the microphone prompt with the usage string; gain −24 dB; muted.
-6. **Row 10, upgrade.** Set `MARKETING_VERSION` to 1.0.1 locally and run `scripts/release.sh`, without publishing. Install it over 1.0 that has saved settings and microphone access. *Expect:* devices, channel, gain and buffer kept; Gatekeeper asks again if the build is quarantined; the microphone may prompt again or show denied. If it shows denied, toggle Sidetone in Privacy & Security › Microphone and record which of these happened. Revert the version afterwards.
+6. **Row 10, upgrade.** Set `MARKETING_VERSION` to 1.0.1 locally and run `scripts/release.sh`, without publishing. Install it over 1.0.0 that has saved settings and microphone access. *Expect:* devices, channel, gain and buffer kept; Gatekeeper asks again if the build is quarantined; the microphone may prompt again or show denied. If it shows denied, toggle Sidetone in Privacy & Security › Microphone and record which of these happened. Revert the version afterwards.
 7. **Rows 1 and 3, other routes.** EVO4 → EVO4, and MacBook Pro Microphone → External Headphones: Start, unmute at low gain, listen for 2 min, then Stop.
 8. **Row 8, soak.** Run the route from step 1 muted (or at low gain) for 24 h. Export reports at 0, 1, 8 and 24 h, and run `footprint $(pgrep -x Sidetone)` at the same times.
 
 Hardware tests in this pass: only the muted EVO4 → External Headphones runs used for the CPU measurements. None of the steps above was run.
+
+---
+
+## 8. Version numbering
+
+| Item | Value |
+|---|---|
+| Git tag | `v1.0.0` (not created by any script) |
+| Marketing version (`MARKETING_VERSION` → `CFBundleShortVersionString`) | `1.0.0` |
+| Build number (`CURRENT_PROJECT_VERSION` → `CFBundleVersion`) | `1` |
+| Application | `Sidetone.app` |
+| Release archive | `Sidetone-1.0.0-macOS-arm64-unnotarized.zip` + `.sha256` |
+
+The Xcode project is the only place the version is set. `scripts/common.sh` refuses a marketing version that is not MAJOR.MINOR.PATCH or a build number that is not an integer, so a two-part version can no longer produce a mismatched archive name. Mentions of `1.0` in §1 describe the baseline build as it was.

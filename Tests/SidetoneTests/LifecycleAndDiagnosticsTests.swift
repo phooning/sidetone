@@ -129,7 +129,7 @@ final class LifecycleAndDiagnosticsTests: XCTestCase {
         XCTAssertNil(object["peakDBFS"])
         XCTAssertNil(object["outputHeadroomDB"])
         let application = try XCTUnwrap(object["application"] as? [String: Any])
-        XCTAssertEqual(application["version"] as? String, "1.0")
+        XCTAssertEqual(application["version"] as? String, "1.0.0")
         XCTAssertEqual(application["build"] as? String, "7")
         XCTAssertEqual(object["state"] as? String, "Suspended")
 
@@ -152,9 +152,9 @@ final class LifecycleAndDiagnosticsTests: XCTestCase {
     }
 
     func testApplicationInfoReadsBundleMetadataWithFallbacks() {
-        let info = ApplicationInfo.from(["CFBundleName": "Sidetone", "CFBundleShortVersionString": "1.0",
+        let info = ApplicationInfo.from(["CFBundleName": "Sidetone", "CFBundleShortVersionString": "1.0.0",
                                          "CFBundleVersion": "3"], bundleIdentifier: "example.sidetone")
-        XCTAssertEqual(info.version, "1.0")
+        XCTAssertEqual(info.version, "1.0.0")
         XCTAssertEqual(info.build, "3")
         XCTAssertEqual(info.bundleIdentifier, "example.sidetone")
         XCTAssertFalse(info.architecture.isEmpty)
@@ -167,7 +167,7 @@ final class LifecycleAndDiagnosticsTests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_797_000_000)
         return DiagnosticReport(
             exportedAt: date,
-            application: ApplicationInfo(name: "Sidetone", version: "1.0", build: "7",
+            application: ApplicationInfo(name: "Sidetone", version: "1.0.0", build: "7",
                                          bundleIdentifier: "example.sidetone", architecture: "arm64"),
             macOS: "Version 27.2", state: .suspended, status: "Suspended", lastError: "Output disconnected",
             configuration: MonitorConfiguration(inputUID: "in", outputUID: "out", channel: 1, gainDB: -12,
